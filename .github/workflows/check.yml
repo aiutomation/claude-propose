@@ -1,0 +1,83 @@
+name: check
+
+# Guards the failure modes that `claude plugin validate` does NOT catch on a
+# single-plugin repo: when marketplace.json sits next to plugin.json, validate
+# only checks the marketplace schema and silently skips the plugin's own files.
+# A broken SKILL.md frontmatter or malformed hooks.json passes there but breaks
+# at load time, so those get checked explicitly here.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Every JSON file parses
+        run: |
+          fail=0
+          while IFS= read -r f; do
+            if node -e "JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'))" "$f" 2>/dev/null; then
+              echo "ok   $f"
+            else
+              echo "FAIL $f"; fail=1
+            fi
+          done < <(find . -name '*.json' -not -path './node_modules/*')
+          exit $fail
+
+      - name: SKILL.md frontmatter is valid YAML with name + description
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 - <<'PY'
+          import glob, re, sys, yaml
+          files = glob.glob('skills/**/SKILL.md', recursive=True)
+          if not files:
+              print('no skills in this plugin, nothing to check'); sys.exit(0)
+          bad = False
+          for f in files:
+              t = open(f, encoding='utf-8').read()
+              m = re.match(r'^---\n(.*?)\n---', t, re.S)
+              if not m:
+                  print(f'FAIL {f}: no frontmatter'); bad = True; continue
+              try:
+                  d = yaml.safe_load(m.group(1))
+              except Exception as e:
+                  # The classic break: a bare ": " inside an unquoted scalar makes
+                  # YAML read a nested mapping, and every field silently drops.
+                  print(f'FAIL {f}: frontmatter did not parse: {e}'); bad = True; continue
+              missing = [k for k in ('name', 'description') if not (d or {}).get(k)]
+              if missing:
+                  print(f'FAIL {f}: missing {missing}'); bad = True
+              else:
+                  print(f'ok   {f} ({d["name"]})')
+          sys.exit(1 if bad else 0)
+          PY
+
+      - name: Node scripts parse
+        run: |
+          shopt -s nullglob globstar
+          files=(hooks/**/*.js scripts/**/*.js)
+          if [ ${#files[@]} -eq 0 ]; then echo "no js, skipping"; exit 0; fi
+          for f in "${files[@]}"; do node --check "$f" && echo "ok   $f"; done
+
+      - name: Python scripts compile
+        run: |
+          shopt -s nullglob globstar
+          files=(hooks/**/*.py skills/**/*.py scripts/**/*.py)
+          if [ ${#files[@]} -eq 0 ]; then echo "no python, skipping"; exit 0; fi
+          for f in "${files[@]}"; do python3 -m py_compile "$f" && echo "ok   $f"; done
+
+      - name: Plugin validates as a plugin, not just as a marketplace
+        run: |
+          # Hiding marketplace.json is what forces the validator to treat this
+          # directory as a plugin. Without it, plugin.json is never checked.
+          mv .claude-plugin/marketplace.json /tmp/mp.json
+          npx --yes @anthropic-ai/claude-code@latest plugin validate . || status=$?
+          mv /tmp/mp.json .claude-plugin/marketplace.json
+          exit ${status:-0}
+        continue-on-error: true

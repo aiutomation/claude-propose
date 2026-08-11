@@ -1,0 +1,17 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "propose",
+  "description": "Design it twice: compare 2-5 approaches before Claude Code writes any code, then record the decision as an ADR.",
+  "owner": {
+    "name": "aiutomation",
+    "url": "https://github.com/aiutomation"
+  },
+  "plugins": [
+    {
+      "name": "propose",
+      "description": "Before writing non-trivial code, propose 2-5 genuinely different implementation directions with a single tradeoff table, name the architecture principle each embodies, let you pick, then record the choice as a lightweight ADR.",
+      "source": "./",
+      "category": "productivity"
+    }
+  ]
+}
